@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
@@ -20,32 +21,47 @@ import androidx.compose.ui.graphics.asImageBitmap
 
 class LauncherRepository(private val context: Context) {
 
-    private val prefs = context.getSharedPreferences("cyber_hud_prefs", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("cyber_hud_tv_prefs", Context.MODE_PRIVATE)
 
     fun loadInstalledApps(): List<AppInfo> {
         val pm = context.packageManager
-        val intent = Intent(Intent.ACTION_MAIN, null).apply {
+        val leanbackIntent = Intent(Intent.ACTION_MAIN, null).apply {
+            addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+        }
+        val standardIntent = Intent(Intent.ACTION_MAIN, null).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
 
-        val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.queryIntentActivities(intent, 0)
-        }
+        val leanbackInfos = queryActivities(pm, leanbackIntent)
+        val standardInfos = queryActivities(pm, standardIntent)
 
         val myPackage = context.packageName
-        return resolveInfos
-            .asSequence()
-            .filter { it.activityInfo.packageName != myPackage }
+        val mergedByPackage = linkedMapOf<String, ResolveInfo>()
+
+        // Prefer Leanback (TV-optimized) entry if an app has both
+        for (info in leanbackInfos) {
+            val pkg = info.activityInfo.packageName
+            if (pkg != myPackage && !mergedByPackage.containsKey(pkg)) {
+                mergedByPackage[pkg] = info
+            }
+        }
+        for (info in standardInfos) {
+            val pkg = info.activityInfo.packageName
+            if (pkg != myPackage && !mergedByPackage.containsKey(pkg)) {
+                mergedByPackage[pkg] = info
+            }
+        }
+
+        return mergedByPackage.values
             .map { info ->
                 val pkg = info.activityInfo.packageName
                 val label = info.loadLabel(pm).toString()
                 val component = ComponentName(pkg, info.activityInfo.name)
-                val iconBitmap = drawableToImageBitmap(info.loadIcon(pm))
-                val appInfo = info.activityInfo.applicationInfo
-                val isGame = isAppGame(appInfo, pkg)
+                val drawable = info.activityInfo.loadBanner(pm)
+                    ?: pm.getApplicationBanner(info.activityInfo.applicationInfo)
+                    ?: info.loadIcon(pm)
+                val iconBitmap = drawableToImageBitmap(drawable)
+                val isGame = isAppGame(info.activityInfo.applicationInfo, pkg)
                 AppInfo(
                     label = label,
                     packageName = pkg,
@@ -54,9 +70,16 @@ class LauncherRepository(private val context: Context) {
                     isGame = isGame
                 )
             }
-            .distinctBy { it.componentName }
             .sortedBy { it.label.lowercase() }
-            .toList()
+    }
+
+    private fun queryActivities(pm: PackageManager, intent: Intent): List<ResolveInfo> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(intent, 0)
+        }
     }
 
     private fun isAppGame(appInfo: ApplicationInfo, packageName: String): Boolean {
@@ -71,22 +94,22 @@ class LauncherRepository(private val context: Context) {
         }
         val lower = packageName.lowercase()
         return lower.contains("game") ||
-            lower.contains("pubg") ||
-            lower.contains("cod") ||
-            lower.contains("mobilelegends") ||
-            lower.contains("freefire") ||
-            lower.contains("genshin") ||
-            lower.contains("roblox") ||
+            lower.contains("retroarch") ||
+            lower.contains("emulat") ||
+            lower.contains("geforce") ||
+            lower.contains("xbox") ||
+            lower.contains("steam") ||
             lower.contains("minecraft") ||
-            lower.contains("supercell")
+            lower.contains("roblox") ||
+            lower.contains("asphalt")
     }
 
     private fun drawableToImageBitmap(drawable: Drawable): ImageBitmap {
         if (drawable is BitmapDrawable && drawable.bitmap != null) {
             return drawable.bitmap.asImageBitmap()
         }
-        val width = drawable.intrinsicWidth.takeIf { it > 0 } ?: 128
-        val height = drawable.intrinsicHeight.takeIf { it > 0 } ?: 128
+        val width = drawable.intrinsicWidth.takeIf { it > 0 } ?: 160
+        val height = drawable.intrinsicHeight.takeIf { it > 0 } ?: 160
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         drawable.setBounds(0, 0, canvas.width, canvas.height)
@@ -98,18 +121,19 @@ class LauncherRepository(private val context: Context) {
         if (!prefs.contains(KEY_FAVORITES)) {
             val defaults = allApps.filter { app ->
                 val p = app.packageName.lowercase()
-                p.contains("dialer") ||
-                    p.contains("phone") ||
-                    p.contains("messaging") ||
-                    p.contains("mms") ||
-                    p.contains("chrome") ||
-                    p.contains("browser") ||
-                    p.contains("camera") ||
+                p.contains("youtube") ||
+                    p.contains("netflix") ||
+                    p.contains("shahid") ||
+                    p.contains("disney") ||
+                    p.contains("prime") ||
+                    p.contains("plex") ||
+                    p.contains("kodi") ||
+                    p.contains("vending") ||
                     p.contains("settings") ||
                     app.isGame
             }.take(6).map { it.packageName }.toSet()
 
-            val seeded = defaults.ifEmpty { allApps.take(5).map { it.packageName }.toSet() }
+            val seeded = defaults.ifEmpty { allApps.take(6).map { it.packageName }.toSet() }
             saveFavoritePackages(seeded)
             return seeded
         }
@@ -162,11 +186,12 @@ class LauncherRepository(private val context: Context) {
     }
 
     fun launchApp(app: AppInfo) {
-        val launchIntent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-            component = app.componentName
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-        }
+        val launchIntent = context.packageManager.getLeanbackLaunchIntentForPackage(app.packageName)
+            ?: Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                component = app.componentName
+            }
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         runCatching {
             context.startActivity(launchIntent)
         }
@@ -211,8 +236,15 @@ class LauncherRepository(private val context: Context) {
         runCatching { context.startActivity(intent) }
     }
 
+    fun openDeviceSettings() {
+        val intent = Intent(Settings.ACTION_SETTINGS).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
     companion object {
-        private const val KEY_FAVORITES = "favorite_packages"
-        private const val KEY_THEME = "hud_theme_mode"
+        private const val KEY_FAVORITES = "tv_favorite_packages"
+        private const val KEY_THEME = "tv_hud_theme_mode"
     }
 }

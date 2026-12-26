@@ -29,7 +29,6 @@ class MainActivity : ComponentActivity() {
     private var telemetry by mutableStateOf(SystemTelemetry(100, false, 0f, 0f, 0))
     private var currentTheme by mutableStateOf(HudThemeMode.CYBER_CYAN)
     private var isDefaultLauncher by mutableStateOf(false)
-    private var isDrawerOpen by mutableStateOf(false)
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -56,10 +55,7 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (isDrawerOpen) {
-                    isDrawerOpen = false
-                }
-                // On a home launcher, back press on home screen is a no-op
+                // Home launcher stays on screen when Back is pressed
             }
         })
 
@@ -77,11 +73,7 @@ class MainActivity : ComponentActivity() {
                 telemetry = telemetry,
                 theme = currentTheme,
                 isDefaultLauncher = isDefaultLauncher,
-                isDrawerOpen = isDrawerOpen,
-                onOpenDrawer = { isDrawerOpen = true },
-                onCloseDrawer = { isDrawerOpen = false },
                 onLaunchApp = { app ->
-                    isDrawerOpen = false
                     repository.launchApp(app)
                 },
                 onToggleFavorite = { app ->
@@ -108,6 +100,9 @@ class MainActivity : ComponentActivity() {
                 },
                 onOpenHomeSettings = {
                     repository.openHomeSettings()
+                },
+                onOpenDeviceSettings = {
+                    repository.openDeviceSettings()
                 }
             )
         }
@@ -116,14 +111,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshStatus()
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        // Pressing the Home button while drawer is open returns to the Home HUD
-        if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
-            isDrawerOpen = false
-        }
     }
 
     override fun onDestroy() {
